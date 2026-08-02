@@ -6,9 +6,9 @@ Gemini 等工具里都通用,唯一差别是安装目录。本工具把这些目
 skills 文件夹(git 私有仓库),并负责上传/拉取,做到跨电脑、跨工具同步。
 
 用法(在技能仓库目录里运行):
-  skill-sync repo <url>     一次性设置你的 skill 仓库
-  skill-sync push -m "消息"  同步到所有 agent 并上传到仓库
-  skill-sync pull           从仓库拉取最新并重新同步到所有 agent
+  agent-brain-sync repo <url>     一次性设置你的 skill 仓库
+  agent-brain-sync push -m "消息"  同步到所有 agent 并上传到仓库
+  agent-brain-sync pull           从仓库拉取最新并重新同步到所有 agent
 
 说明:在哪个目录运行,就同步哪个目录下的 skills/。该目录应初始化为 git 仓库。
 设置 SKILL_SYNC_BASE 环境变量可重定向 agent 目录(主要用于测试)。
@@ -48,9 +48,9 @@ def has_origin() -> bool:
 
 def require_repo() -> None:
     if not (ROOT / ".git").exists():
-        sys.exit("[!] 当前目录不是 git 仓库,先运行: skill-sync repo <你的仓库地址>")
+        sys.exit("[!] 当前目录不是 git 仓库,先运行: agent-brain-sync repo <你的仓库地址>")
     if not has_origin():
-        sys.exit("[!] 未设置仓库,先运行: skill-sync repo <你的仓库地址>")
+        sys.exit("[!] 未设置仓库,先运行: agent-brain-sync repo <你的仓库地址>")
 
 
 # ------------------------------------------------------------ 目录链接
@@ -151,7 +151,7 @@ def cmd_status() -> None:
 # ------------------------------------------------------------ 入口
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="skill-sync",
+        prog="agent-brain-sync",
         description="把 skill 同步到所有 agent,并存/取你自己的 skill 仓库",
     )
     sub = p.add_subparsers(dest="cmd", required=True)

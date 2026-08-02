@@ -16,16 +16,16 @@
 ## 安装(一次性)
 
 工具是独立脚本，不绑定任何仓库。把 `skill_sync.py` 放到任意 PATH 目录
-（Windows 也可用仓库里的 `bin/skill-sync.cmd`），全局可用。
+（Windows 也可用仓库里的 `bin/agent-brain-sync.cmd`），全局可用。
 
 ## 用法(3 个命令)
 
 在**你的技能仓库目录**里运行：
 
 ```bash
-skill-sync repo <url>      # 一次性设置你的 skill 仓库地址
-skill-sync push -m "消息"   # 同步到所有 agent + 提交 + 上传到你的仓库
-skill-sync pull            # 从你的仓库拉取最新 + 重新同步到所有 agent
+agent-brain-sync repo <url>      # 一次性设置你的 skill 仓库地址
+agent-brain-sync push -m "消息"   # 同步到所有 agent + 提交 + 上传到你的仓库
+agent-brain-sync pull            # 从你的仓库拉取最新 + 重新同步到所有 agent
 ```
 
 使用示例：
@@ -33,9 +33,9 @@ skill-sync pull            # 从你的仓库拉取最新 + 重新同步到所有
 ```bash
 mkdir my-skills && cd my-skills   # 你的技能仓库(建议 git 私有)
 # 放入 skills/<名字>/SKILL.md ...
-skill-sync repo https://github.com/你/my-skills.git
-skill-sync push -m "init skills"  # 一条龙: 链接agent → 提交 → 推送
-# 换电脑: git clone 你的私有仓库 → skill-sync install... (push/pull 同理)
+agent-brain-sync repo https://github.com/你/my-skills.git
+agent-brain-sync push -m "init skills"  # 一条龙: 链接agent → 提交 → 推送
+# 换电脑: git clone 你的私有仓库 → agent-brain-sync install... (push/pull 同理)
 ```
 
 ## 防护机制(防不同步)
@@ -62,7 +62,7 @@ skill-sync push -m "init skills"  # 一条龙: 链接agent → 提交 → 推送
 ```
 .
 ├── skill_sync.py           ← 工具本体(Python 3.8+,零依赖)
-├── bin/skill-sync.cmd      ← Windows 全局命令包装器
+├── bin/agent-brain-sync.cmd ← Windows 全局命令包装器
 ├── templates/skill-template.md  ← 新建 skill 的写作模板
 └── skills/                 ← 示例(可选),你的 skills 放你自己的私有仓库
 ```
