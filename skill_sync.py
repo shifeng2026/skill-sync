@@ -2,16 +2,19 @@
 """skill-sync — 用私有 git 仓库,把你的 Agent Skills 同步到所有 agent、所有电脑。
 
 Agent Skills 是开放标准:同一份 SKILL.md 在 opencode / Claude Code / Codex /
-Gemini 等工具里都通用,唯一的差别只是"安装目录"。本工具用一个私有 git 仓库
-作为唯一真相源,clone 之后一条命令,就把 skills 链接到所有 agent 的目录,
-实现"一个账号,处处可用"。
+Gemini 等工具里都通用,唯一的差别只是"安装目录"。本工具让你在一个私有 git
+仓库里管理 skills,并一键链接到所有 agent 的目录。
 
 用法:
-  python skill_sync.py install [--copy]   链接 skills 到所有 agent(默认)
+  python skill_sync.py install [--copy]   把当前目录的 skills 链接到所有 agent
   python skill_sync.py pull               拉取最新代码 + 重新链接
   python skill_sync.py push -m "消息"     提交并推送本地改动
   python skill_sync.py status             查看各 agent 目录的链接状态
   python skill_sync.py list-agents        列出支持的 agent 与目录
+
+说明:在哪个目录运行,就同步哪个目录下的 skills/(每个含 SKILL.md 的文件夹)。
+该目录应是一个 git 仓库(私有),作为唯一真相源。工具本身是独立脚本,
+可放任意位置,通过 PATH 或别名调用,无需随仓库一起复制。
 """
 
 import argparse
@@ -26,7 +29,7 @@ from pathlib import Path
 # 常量
 # ---------------------------------------------------------------------------
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path.cwd()  # 工具在哪个目录运行,就同步哪个目录下的 skills/ 与 git 仓库
 SKILLS = ROOT / "skills"
 
 # agent 名称 -> skills 安装目录(全平台可用,~ 指用户主目录)
