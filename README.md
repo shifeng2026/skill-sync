@@ -1,7 +1,14 @@
 # skill-sync — 一套 Skill，所有 Agent，所有电脑
 
+[![Python](https://img.shields.io/badge/Python-3.8%2B-blue.svg)](https://www.python.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](skill_sync.py)
+[![Agent](https://img.shields.io/badge/Agent-Skills-8A2BE2.svg)](https://agent-skills.readthedocs.io)
+
 把你的 Agent Skills 同步到 opencode / Claude Code / Codex / Gemini，
 并存/取你自己的 skill 仓库，跨电脑、跨工具保持一致。
+
+> **一套 Skill，所有 Agent，所有电脑** —— 写一次，到处用。零依赖，纯 Python，3 个命令。
 
 同一份 `SKILL.md`（开放 Agent Skills 标准）在所有工具里通用，唯一差别是安装目录。
 本工具把这些目录链接到你的本地 `skills/` 文件夹，并负责 git 上传/拉取。
