@@ -1,21 +1,47 @@
 # skill-sync — 一套 Skill，所有 Agent，所有电脑
 
-用私有 Git 仓库把你的 Agent Skills 同步到 opencode / Claude Code / Codex / Gemini。
+把你的 Agent Skills 同步到 opencode / Claude Code / Codex / Gemini，
+并存/取你自己的 skill 仓库，跨电脑、跨工具保持一致。
+
 同一份 `SKILL.md`（开放 Agent Skills 标准）在所有工具里通用，唯一差别是安装目录。
-本工具负责把这层差别抹平：一条命令，把 skills 链接（或复制）到所有 agent 的目录。
+本工具把这些目录链接到你的本地 `skills/` 文件夹，并负责 git 上传/拉取。
 
-## 它是做什么的
+## 安装(一次性)
 
-| 命令 | 作用 |
+工具是独立脚本，不绑定任何仓库。把 `skill_sync.py` 放到任意 PATH 目录
+（Windows 也可用仓库里的 `bin/skill-sync.cmd`），全局可用。
+
+## 用法(3 个命令)
+
+在**你的技能仓库目录**里运行：
+
+```bash
+skill-sync repo <url>      # 一次性设置你的 skill 仓库地址
+skill-sync push -m "消息"   # 同步到所有 agent + 提交 + 上传到你的仓库
+skill-sync pull            # 从你的仓库拉取最新 + 重新同步到所有 agent
+```
+
+使用示例：
+
+```bash
+mkdir my-skills && cd my-skills   # 你的技能仓库(建议 git 私有)
+# 放入 skills/<名字>/SKILL.md ...
+skill-sync repo https://github.com/你/my-skills.git
+skill-sync push -m "init skills"  # 一条龙: 链接agent → 提交 → 推送
+# 换电脑: git clone 你的私有仓库 → skill-sync install... (push/pull 同理)
+```
+
+## 防护机制(防不同步)
+
+| 机制 | 实现 |
 |---|---|
-| `python skill_sync.py install` | 把 `skills/` 里所有 skill 链接到本机所有 agent 目录（Windows 用 junction，macOS/Linux 用 symlink，只留一份文件） |
-| `python skill_sync.py install --copy` | 某些 agent 不支持链接时，改用复制 |
-| `python skill_sync.py pull` | `git pull` 拉取最新 + 重新链接 |
-| `python skill_sync.py push -m "消息"` | 提交并推送到远程 |
-| `python skill_sync.py status` | 查看各 agent 目录的链接状态 |
-| `python skill_sync.py list-agents` | 列出支持的 agent 与目录 |
+| agent ↔ 仓库 | 默认 **junction/symlink**，同一物理文件，物理上不可能分叉 |
+| 拉取前查脏 | `pull` 前检查工作区，有未提交改动即拒绝并提示 |
+| 只快进合并 | `pull` 用 `--ff-only`，避免意外 merge 提交 |
+| 自愈链接 | 每次操作后重建断链/指错的链接 |
+| 推送被拒提示 | 远端有更新时提示先 `pull` 合并 |
 
-## 支持的 agent 目录
+## 支持的工具目录
 
 | agent | 目录 |
 |---|---|
@@ -24,67 +50,15 @@
 | codex | `~/.codex/skills` |
 | gemini | `~/.gemini/antigravity/skills` |
 
-## 安装(一次性)
-
-工具是独立脚本,不跟仓库绑定,装一次全局可用:
-
-```bash
-# 方式一:把 skill_sync.py 放到任意 PATH 目录(或加一个别名)
-# Windows 可直接用仓库里的 bin/skill-sync.cmd,把该目录加进 PATH
-```
-
-安装后,`skill-sync`(或 `python skill_sync.py`)在**任何目录**运行,
-都同步"当前目录"下的 `skills/` 与 git 仓库。
-
-## 快速开始(你的私有仓库,一步到位)
-
-```bash
-# 1. 建你的 skills 私有仓库(内容是你自己的知识,保持私有)
-mkdir my-skills && cd my-skills
-git init
-
-# 2. 把每个 skill 做成一个含 SKILL.md 的文件夹
-mkdir -p skills
-#    skills/my-skill/SKILL.md ...
-
-# 3. 一键链接到本机所有 agent(opencode/claude/codex/gemini)
-skill-sync install
-
-# 4. 推送到你自己的远程
-git remote add origin <你的私有仓库地址>
-skill-sync push -m "init skills"
-```
-
-**不需要 clone 任何人的模板仓库,不需要切换 remote。**
-
-换电脑时:
-
-```bash
-git clone <你的私有仓库地址> my-skills
-cd my-skills
-skill-sync install
-```
-
-改完 skill 内容后:`skill-sync push -m "更新xxx"`;另一台电脑 `skill-sync pull`。
-
 ## 目录结构
 
 ```
 .
-├── skill_sync.py            ← 同步工具本体(跨平台,零依赖,Python 3.8+)
-├── bin/skill-sync.cmd       ← Windows 全局命令包装器(装进 PATH 即可用)
-├── templates/
-│   └── skill-template.md    ← 新建 skill 时的写作模板
-└── skills/                  ← 示例(可选);你自己的 skills 放自己的私有仓库
+├── skill_sync.py           ← 工具本体(Python 3.8+,零依赖)
+├── bin/skill-sync.cmd      ← Windows 全局命令包装器
+├── templates/skill-template.md  ← 新建 skill 的写作模板
+└── skills/                 ← 示例(可选),你的 skills 放你自己的私有仓库
 ```
 
-## 配合 AI 使用
-
-把 `templates/skill-template.md` 作为写作模板，对话结束后让 AI 按模板把你的知识整理成 `SKILL.md`，
-再用 `push` 同步到所有电脑、所有工具。
-
-## 提示
-
-- 改完 skill 内容后，重启对应 agent 才会重新加载。
-- `skills/` 里的内容是你自己的知识，建议用**私有**仓库保存；本工具代码本身无个人数据，可随意公开。
-- 需要 Python 3.8+，无第三方依赖。
+> 提示：改完 skill 内容后重启对应 agent 才会重新加载。工具代码无个人数据可随意公开；
+> `skills/` 是你的知识，建议用私有仓库。

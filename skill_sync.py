@@ -1,227 +1,177 @@
 #!/usr/bin/env python3
-"""skill-sync — 用私有 git 仓库,把你的 Agent Skills 同步到所有 agent、所有电脑。
+"""skill-sync — 把你的 skill 同步到所有 agent,并存/取你自己的 skill 仓库。
 
 Agent Skills 是开放标准:同一份 SKILL.md 在 opencode / Claude Code / Codex /
-Gemini 等工具里都通用,唯一的差别只是"安装目录"。本工具让你在一个私有 git
-仓库里管理 skills,并一键链接到所有 agent 的目录。
+Gemini 等工具里都通用,唯一差别是安装目录。本工具把这些目录链接到你的本地
+skills 文件夹(git 私有仓库),并负责上传/拉取,做到跨电脑、跨工具同步。
 
-用法:
-  python skill_sync.py install [--copy]   把当前目录的 skills 链接到所有 agent
-  python skill_sync.py pull               拉取最新代码 + 重新链接
-  python skill_sync.py push -m "消息"     提交并推送本地改动
-  python skill_sync.py status             查看各 agent 目录的链接状态
-  python skill_sync.py list-agents        列出支持的 agent 与目录
+用法(在技能仓库目录里运行):
+  skill-sync repo <url>     一次性设置你的 skill 仓库
+  skill-sync push -m "消息"  同步到所有 agent 并上传到仓库
+  skill-sync pull           从仓库拉取最新并重新同步到所有 agent
 
-说明:在哪个目录运行,就同步哪个目录下的 skills/(每个含 SKILL.md 的文件夹)。
-该目录应是一个 git 仓库(私有),作为唯一真相源。工具本身是独立脚本,
-可放任意位置,通过 PATH 或别名调用,无需随仓库一起复制。
+说明:在哪个目录运行,就同步哪个目录下的 skills/。该目录应初始化为 git 仓库。
+设置 SKILL_SYNC_BASE 环境变量可重定向 agent 目录(主要用于测试)。
 """
 
 import argparse
-import ctypes
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# 常量
-# ---------------------------------------------------------------------------
-
-ROOT = Path.cwd()  # 工具在哪个目录运行,就同步哪个目录下的 skills/ 与 git 仓库
+ROOT = Path.cwd()
 SKILLS = ROOT / "skills"
 
-# agent 名称 -> skills 安装目录(全平台可用,~ 指用户主目录)
-AGENTS = {
-    "opencode": "~/.config/opencode/skills",
-    "claude": "~/.claude/skills",
-    "codex": "~/.codex/skills",
-    "gemini": "~/.gemini/antigravity/skills",
+BASE = Path(os.environ.get("SKILL_SYNC_BASE", os.path.expanduser("~")))
+AGENTS = {  # agent -> skills 安装目录
+    "opencode": BASE / ".config/opencode/skills",
+    "claude": BASE / ".claude/skills",
+    "codex": BASE / ".codex/skills",
+    "gemini": BASE / ".gemini/antigravity/skills",
 }
 
-REPARSE_POINT = 0x400  # Windows 目录链接属性 FILE_ATTRIBUTE_REPARSE_POINT
 
-# ---------------------------------------------------------------------------
-# 目录链接工具:Windows 用 junction,其他平台用 symlink
-# ---------------------------------------------------------------------------
+# ------------------------------------------------------------ git 封装
+def git(*args: str, check: bool = True, out: bool = False) -> str | None:
+    """运行 git,check=True 时失败即退出;out=True 时返回标准输出。"""
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=out, text=out)
+    if check and r.returncode != 0:
+        err = r.stderr.strip() if out else ""
+        sys.exit(f"[!] git {' '.join(args)} 失败 {err}")
+    return r.stdout.strip() if out and r.returncode == 0 else None
 
 
-def is_link(path: Path) -> bool:
-    """判断 path 是否为目录链接(symlink 或 Windows junction)。"""
-    if path.is_symlink():
+def has_origin() -> bool:
+    return any(l.startswith("origin") for l in (git("remote", out=True) or "").splitlines())
+
+
+def require_repo() -> None:
+    if not (ROOT / ".git").exists():
+        sys.exit("[!] 当前目录不是 git 仓库,先运行: skill-sync repo <你的仓库地址>")
+    if not has_origin():
+        sys.exit("[!] 未设置仓库,先运行: skill-sync repo <你的仓库地址>")
+
+
+# ------------------------------------------------------------ 目录链接
+def is_link(p: Path) -> bool:
+    if p.is_symlink():
         return True
     if sys.platform == "win32":
-        attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
-        return attrs != -1 and bool(attrs & REPARSE_POINT)
+        import ctypes
+        a = ctypes.windll.kernel32.GetFileAttributesW(str(p))
+        return a != -1 and bool(a & 0x400)
     return False
 
 
 def make_link(link: Path, target: Path) -> None:
-    """创建目录链接 link -> target。"""
     link.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip())
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip())
     else:
         link.symlink_to(target, target_is_directory=True)
 
 
 def remove_link(link: Path) -> None:
-    """删除目录链接本身,不触碰目标内容。"""
     try:
         link.unlink()
     except OSError:
         os.rmdir(link)
 
 
-# ---------------------------------------------------------------------------
-# 核心逻辑
-# ---------------------------------------------------------------------------
-
-
-def agent_skill_dirs():
-    """逐个产出 (agent 名称, skills 目录路径)。"""
-    for agent, path in AGENTS.items():
-        yield agent, Path(os.path.expanduser(path))
-
-
-def skill_dirs() -> list[Path]:
-    """仓库里所有含 SKILL.md 的 skill 文件夹。"""
+def link_all() -> None:
+    """把仓库 skills/ 链接到所有 agent;断链/指错的链接自动重建。"""
     if not SKILLS.is_dir():
         sys.exit(f"[!] 未找到 skills 目录: {SKILLS}")
-    return sorted(
-        p for p in SKILLS.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()
-    )
+    for agent, d in AGENTS.items():
+        d.mkdir(parents=True, exist_ok=True)
+        for src in sorted(SKILLS.iterdir()):
+            if not (src / "SKILL.md").is_file():
+                continue
+            dst, target = d / src.name, src.resolve()
+            if is_link(dst) and dst.resolve() == target:
+                continue
+            if dst.exists() and not is_link(dst):
+                print(f"[skip] {agent:<9} -> {src.name} 已存在且非链接")
+                continue
+            if is_link(dst):
+                remove_link(dst)
+            make_link(dst, target)
+            print(f"[link] {agent:<9} -> {src.name}")
 
 
-def install(copy_mode: bool = False) -> None:
-    """把仓库里的 skills 链接(或复制)到所有 agent 目录。"""
-    for agent, agent_dir in agent_skill_dirs():
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        for src in skill_dirs():
-            install_one(agent, agent_dir, src, copy_mode)
+# ------------------------------------------------------------ 命令
+def cmd_repo(url: str) -> None:
+    git("init")
+    git("remote", "remove", "origin", check=False) if has_origin() else None
+    git("remote", "add", "origin", url)
+    print(f"[repo] skill 仓库已设置: {url}")
 
 
-def install_one(agent: str, agent_dir: Path, src: Path, copy_mode: bool) -> None:
-    """把单个 skill 装进某个 agent 目录。"""
-    dst = agent_dir / src.name
-    target = src.resolve()
-
-    if copy_mode:
-        replace(dst, src)
-        shutil.copytree(src, dst)
-        print(f"[copy] {agent:<9} <- {src.name}")
-        return
-
-    if is_link(dst) and dst.resolve() == target:
-        print(f"[ok]   {agent:<9} -> {src.name}")
-        return
-    if dst.exists() and not is_link(dst):
-        print(f"[skip] {agent:<9} -> {src.name} 已存在且非链接,用 --copy 覆盖")
-        return
-    if is_link(dst):
-        remove_link(dst)
-    make_link(dst, target)
-    print(f"[link] {agent:<9} -> {src.name}")
-
-
-def replace(dst: Path, src: Path) -> None:
-    """删除 dst 的旧内容(链接或文件夹),准备从 src 复制。"""
-    if not dst.exists():
-        return
-    if is_link(dst):
-        remove_link(dst)
-    elif dst.is_dir():
-        shutil.rmtree(dst)
+def cmd_push(message: str) -> None:
+    require_repo()
+    link_all()
+    git("add", "-A")
+    if git("status", "--porcelain", out=True):
+        git("commit", "-m", message)
+        print(f"[push] 已提交: {message}")
     else:
-        dst.unlink()
+        print("[push] 无改动,跳过提交")
+    r = subprocess.run(["git", "push", "-u", "origin", "HEAD"],
+                       cwd=ROOT, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"[!] 推送失败(远端可能更新了),先运行 pull 合并:\n{r.stderr.strip()}")
 
 
-def status() -> None:
-    """打印所有 agent 目录里每个 skill 的链接状态。"""
+def cmd_pull() -> None:
+    require_repo()
+    if git("status", "--porcelain", out=True):
+        sys.exit("[!] 本地有未提交改动,先运行 push 上传,再 pull")
+    git("pull", "--ff-only")
+    link_all()
+    print("[pull] 已拉取最新并重新同步")
+
+
+def cmd_status() -> None:
     print(f"仓库: {ROOT}\n")
-    for agent, agent_dir in agent_skill_dirs():
+    for agent, d in AGENTS.items():
         print(f"[{agent}]")
-        if not agent_dir.exists():
-            print("  (目录不存在,先运行 install)\n")
+        if not d.exists():
+            print("  (目录不存在)\n")
             continue
-        entries = sorted(p for p in agent_dir.iterdir() if p.is_dir() or is_link(p))
-        for entry in entries:
-            linked = is_link(entry) and entry.resolve() == (SKILLS / entry.name).resolve()
-            line = f"  {entry.name:<34} -> 仓库(OK)" if linked else f"  {entry.name:<34} 未同步/真实文件夹"
-            print(line)
+        for p in sorted(x for x in d.iterdir() if x.is_dir() or is_link(x)):
+            ok = is_link(p) and p.resolve() == (SKILLS / p.name).resolve()
+            print(f"  {p.name:<34} -> 仓库(OK)" if ok else f"  {p.name:<34} 未同步")
         print()
 
 
-def list_agents() -> None:
-    """打印每个 agent 的 skills 目录及存在状态。"""
-    for agent, agent_dir in agent_skill_dirs():
-        state = "已存在" if agent_dir.exists() else "不存在"
-        print(f"  {agent:<9} {agent_dir}  ({state})")
-
-
-# ---------------------------------------------------------------------------
-# git 封装
-# ---------------------------------------------------------------------------
-
-
-def git(*args: str) -> None:
-    """在仓库根目录执行 git 命令,失败即退出。"""
-    result = subprocess.run(["git", *args], cwd=ROOT)
-    if result.returncode != 0:
-        sys.exit(f"git {' '.join(args)} 失败")
-
-
-def pull(copy_mode: bool = False) -> None:
-    """拉取远程最新改动并重新链接。"""
-    git("pull", "--ff-only")
-    install(copy_mode)
-
-
-def push(message: str) -> None:
-    """提交本地改动并推送到远程。"""
-    git("add", "-A")
-    git("commit", "-m", message)
-    git("push")
-
-
-# ---------------------------------------------------------------------------
-# 入口
-# ---------------------------------------------------------------------------
-
-
+# ------------------------------------------------------------ 入口
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="skill_sync.py",
-        description="把仓库里的 Agent Skills 同步到 opencode / Claude Code / Codex / Gemini",
+    p = argparse.ArgumentParser(
+        prog="skill-sync",
+        description="把 skill 同步到所有 agent,并存/取你自己的 skill 仓库",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("install", help="把 skills 链接到所有 agent 目录")
-    p.add_argument("--copy", action="store_true", help="用复制代替链接")
-    p.set_defaults(func=lambda args: install(args.copy))
+    r = sub.add_parser("repo", help="一次性设置你的 skill 仓库")
+    r.add_argument("url", help="仓库地址,如 https://github.com/你/my-skills.git")
+    r.set_defaults(func=lambda a: cmd_repo(a.url))
 
-    p = sub.add_parser("pull", help="git pull 最新代码 + 重新链接")
-    p.add_argument("--copy", action="store_true", help="用复制代替链接")
-    p.set_defaults(func=lambda args: pull(args.copy))
+    s = sub.add_parser("push", help="同步到所有 agent 并上传到仓库")
+    s.add_argument("-m", "--message", default="update skills", help="提交信息")
+    s.set_defaults(func=lambda a: cmd_push(a.message))
 
-    p = sub.add_parser("push", help="提交并推送本地改动")
-    p.add_argument("-m", "--message", required=True, help="提交信息")
-    p.set_defaults(func=lambda args: push(args.message))
+    g = sub.add_parser("pull", help="从仓库拉取最新并重新同步")
+    g.set_defaults(func=lambda a: cmd_pull())
 
-    sub.add_parser("status", help="查看各 agent 目录链接状态").set_defaults(
-        func=lambda args: status()
-    )
-    sub.add_parser("list-agents", help="列出支持的 agent 与目录").set_defaults(
-        func=lambda args: list_agents()
-    )
-    return parser
+    for name, fn in (("status", cmd_status),):
+        h = sub.add_parser(name, help=argparse.SUPPRESS)
+        h.set_defaults(func=lambda a, f=fn: f())
+
+    return p
 
 
 def main() -> None:
