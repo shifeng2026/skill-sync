@@ -1,4 +1,4 @@
-# skill-sync — 一套 Skill，所有 Agent，所有电脑
+# agent-brain-sync — 一套 Skill，所有 Agent，所有电脑
 
 [![Python](https://img.shields.io/badge/Python-3.8%2B-blue.svg)](https://www.python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

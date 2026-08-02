@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""skill-sync — 把你的 skill 同步到所有 agent,并存/取你自己的 skill 仓库。
+"""agent-brain-sync — 把你的 skill 同步到所有 agent,并存/取你自己的 skill 仓库。
 
 Agent Skills 是开放标准:同一份 SKILL.md 在 opencode / Claude Code / Codex /
 Gemini 等工具里都通用,唯一差别是安装目录。本工具把这些目录链接到你的本地
