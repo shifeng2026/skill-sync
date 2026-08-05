@@ -15,11 +15,14 @@ skills 文件夹(git 私有仓库),并负责上传/拉取,做到跨电脑、跨�
 """
 
 import argparse
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+CONFIG = Path(os.environ.get("AGENT_BRAIN_SYNC_CONFIG", os.path.expanduser("~/.agent-brain-sync.json")))
 ROOT = Path.cwd()
 SKILLS = ROOT / "skills"
 
@@ -30,6 +33,44 @@ AGENTS = {  # agent -> skills 安装目录
     "codex": BASE / ".codex/skills",
     "gemini": BASE / ".gemini/antigravity/skills",
 }
+
+
+def load_root() -> None:
+    """Use the configured shared repository, independent of the current directory."""
+    global ROOT, SKILLS
+    if CONFIG.is_file():
+        try:
+            ROOT = Path(json.loads(CONFIG.read_text(encoding="utf-8"))["repo"]).expanduser().resolve()
+            SKILLS = ROOT / "skills"
+        except (OSError, KeyError, TypeError, json.JSONDecodeError):
+            sys.exit(f"[!] 配置文件无效: {CONFIG}")
+
+
+def save_root(root: Path) -> None:
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps({"repo": str(root.resolve())}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def collect_agent_skills() -> None:
+    """Copy skills created directly in an agent directory into the shared repository."""
+    SKILLS.mkdir(parents=True, exist_ok=True)
+    shared = SKILLS.resolve()
+    for agent_dir in AGENTS.values():
+        if not agent_dir.is_dir():
+            continue
+        for src in agent_dir.iterdir():
+            if not (src.is_dir() or is_link(src)) or not (src / "SKILL.md").is_file():
+                continue
+            if is_link(src) and src.resolve().parent == shared:
+                continue
+            dst = SKILLS / src.name
+            if dst.exists() and dst.resolve() == src.resolve():
+                continue
+            if dst.exists():
+                print(f"[skip] 共享目录已有技能: {src.name}")
+                continue
+            shutil.copytree(src, dst, symlinks=True)
+            print(f"[collect] {src.name} <- {src}")
 
 
 # ------------------------------------------------------------ git 封装
@@ -105,14 +146,20 @@ def link_all() -> None:
 
 # ------------------------------------------------------------ 命令
 def cmd_repo(url: str) -> None:
+    global ROOT, SKILLS
+    ROOT = Path.cwd().resolve()
+    SKILLS = ROOT / "skills"
     git("init")
     git("remote", "remove", "origin", check=False) if has_origin() else None
     git("remote", "add", "origin", url)
+    save_root(ROOT)
     print(f"[repo] skill 仓库已设置: {url}")
 
 
 def cmd_push(message: str) -> None:
+    load_root()
     require_repo()
+    collect_agent_skills()
     link_all()
     git("add", "-A")
     if git("status", "--porcelain", out=True):
@@ -127,6 +174,7 @@ def cmd_push(message: str) -> None:
 
 
 def cmd_pull() -> None:
+    load_root()
     require_repo()
     if git("status", "--porcelain", out=True):
         sys.exit("[!] 本地有未提交改动,先运行 push 上传,再 pull")
@@ -136,6 +184,7 @@ def cmd_pull() -> None:
 
 
 def cmd_status() -> None:
+    load_root()
     print(f"仓库: {ROOT}\n")
     for agent, d in AGENTS.items():
         print(f"[{agent}]")
@@ -175,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    load_root()
     args = build_parser().parse_args()
     args.func(args)
 
